@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ArcGIS · Heading Indicator</title>
+
+  <!-- ArcGIS JS SDK -->
+  <link rel="stylesheet" href="https://js.arcgis.com/4.29/esri/themes/dark/main.css" />
+  <script src="https://js.arcgis.com/4.29/" defer></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@700;800&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --blue:      #4A9EFF;
+      --blue-dim:  rgba(74,158,255,0.18);
+      --blue-glow: rgba(74,158,255,0.55);
+      --cone:      rgba(74,158,255,0.22);
+      --cone-edge: rgba(74,158,255,0.75);
+      --dot:       #FFFFFF;
+      --bg:        #0d1117;
+      --panel:     rgba(13,17,23,0.82);
+      --border:    rgba(74,158,255,0.2);
+      --text:      #c9d1d9;
+      --text-dim:  #586069;
+    }
+
+    html, body { width: 100%; height: 100%; background: var(--bg); }
+
+    #viewDiv {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+    }
+
+    /* ── HUD panel ── */
+    #hud {
+      position: absolute;
+      bottom: 28px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 22px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-family: 'DM Mono', monospace;
+      color: var(--text);
+      font-size: 12px;
+      z-index: 10;
+      pointer-events: none;
+      transition: opacity .3s;
+      opacity: 0;
+      box-shadow: 0 0 0 1px rgba(74,158,255,0.08), 0 8px 32px rgba(0,0,0,0.5);
+    }
+    #hud.visible { opacity: 1; }
+
+    .hud-item { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .hud-label { color: var(--text-dim); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+    .hud-value { color: var(--blue); font-weight: 500; font-size: 13px; }
+
+    .hud-divider {
+      width: 1px; height: 32px;
+      background: var(--border);
+    }
+
+    /* ── locate button ── */
+    #locateBtn {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      transition: background .2s, border-color .2s, box-shadow .2s;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+    #locateBtn:hover {
+      background: rgba(74,158,255,0.12);
+      border-color: var(--blue);
+      box-shadow: 0 0 12px var(--blue-glow);
+    }
+    #locateBtn svg { fill: var(--blue); }
+    #locateBtn.active { background: rgba(74,158,255,0.2); border-color: var(--blue); }
+    #locateBtn.active svg { fill: #fff; }
+
+    /* ── iOS permission button ── */
+    #permBtn {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      padding: 14px 28px;
+      font-family: 'DM Mono', monospace;
+      font-size: 13px;
+      letter-spacing: .08em;
+      color: #fff;
+      background: rgba(74,158,255,0.15);
+      border: 1px solid var(--blue);
+      border-radius: 10px;
+      cursor: pointer;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      transition: background .2s, box-shadow .2s;
+      display: none;
+    }
+    #permBtn:hover {
+      background: rgba(74,158,255,0.3);
+      box-shadow: 0 0 20px var(--blue-glow);
+    }
+
+    /* ── accuracy ring pulse ── */
+    @keyframes ring-pulse {
+      0%   { transform: scale(1);   opacity: .6; }
+      100% { transform: scale(1.6); opacity: 0;  }
+    }
+  </style>
+</head>
+<body>
+
+<div id="viewDiv"></div>
+
+<!-- Locate button -->
+<button id="locateBtn" title="Find my location">
+  <svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2a7 7 0 0 1 7 7c0 4.5-7 13-7 13S5 13.5 5 9a7 7 0 0 1 7-7zm0 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/>
+  </svg>
+</button>
+
+<!-- iOS orientation permission button (shown only when needed) -->
+<button id="permBtn">Enable Compass ↗</button>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-item">
+    <span class="hud-label">Heading</span>
+    <span class="hud-value" id="hudHeading">—°</span>
+  </div>
+  <div class="hud-divider"></div>
+  <div class="hud-item">
+    <span class="hud-label">Lat</span>
+    <span class="hud-value" id="hudLat">—</span>
+  </div>
+  <div class="hud-divider"></div>
+  <div class="hud-item">
+    <span class="hud-label">Lon</span>
+    <span class="hud-value" id="hudLon">—</span>
+  </div>
+  <div class="hud-divider"></div>
+  <div class="hud-item">
+    <span class="hud-label">Accuracy</span>
+    <span class="hud-value" id="hudAcc">—</span>
+  </div>
+</div>
+
+<script>
+window.addEventListener("load", function () {
+require([
+  "esri/Map",
+  "esri/views/MapView",
+  "esri/layers/GraphicsLayer",
+  "esri/Graphic",
+  "esri/geometry/Point",
+  "esri/geometry/geometryEngine",
+  "esri/geometry/Polyline",
+  "esri/geometry/Polygon"
+], function(Map, MapView, GraphicsLayer, Graphic, Point, geometryEngine, Polyline, Polygon) {
+
+  // ── Map setup ──────────────────────────────────────────────────────────────
+  const map = new Map({ basemap: "dark-gray-vector" });
+
+  const view = new MapView({
+    container: "viewDiv",
+    map,
+    center: [-88.5501, 47.1211], // Houghton, MI
+    zoom: 14,
+    ui: { components: ["zoom"] }
+  });
+
+  // Move zoom to top-left
+  view.ui.move("zoom", "top-left");
+
+  // ── Graphics layer ─────────────────────────────────────────────────────────
+  const locationLayer = new GraphicsLayer({ elevationInfo: { mode: "on-the-ground" } });
+  map.add(locationLayer);
+
+  // ── State ──────────────────────────────────────────────────────────────────
+  let heading   = 0;
+  let userPoint = null;
+  let watchId   = null;
+  let tracking  = false;
+  let accuracyM = 0;
+
+  const hud       = document.getElementById("hud");
+  const hudH      = document.getElementById("hudHeading");
+  const hudLat    = document.getElementById("hudLat");
+  const hudLon    = document.getElementById("hudLon");
+  const hudAcc    = document.getElementById("hudAcc");
+  const locateBtn = document.getElementById("locateBtn");
+  const permBtn   = document.getElementById("permBtn");
+
+  // ── Build SVG cone symbol ──────────────────────────────────────────────────
+  // We render to a canvas to get a data-URI PNG for PictureMarkerSymbol.
+  // The cone is a 120° wedge pointing up, with glow and centre dot.
+  function buildConeDataURL(hdg) {
+    const SIZE  = 200;
+    const CX    = SIZE / 2;
+    const CY    = SIZE / 2;
+    const REACH = 90;          // cone length px
+    const HALF  = 60 * Math.PI / 180; // half-angle of cone = 60° → full 120°
+
+    const c = document.createElement("canvas");
+    c.width = c.height = SIZE;
+    const ctx = c.getContext("2d");
+
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate((hdg * Math.PI) / 180);
+
+    // ── Outer glow ring ──
+    const ringGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 20);
+    ringGrad.addColorStop(0,   "rgba(74,158,255,0.0)");
+    ringGrad.addColorStop(0.5, "rgba(74,158,255,0.25)");
+    ringGrad.addColorStop(1,   "rgba(74,158,255,0.0)");
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, Math.PI * 2);
+    ctx.fillStyle = ringGrad;
+    ctx.fill();
+
+    // ── Cone fill (gradient: opaque at base, transparent at tip) ──
+    const coneGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, REACH);
+    coneGrad.addColorStop(0,    "rgba(74,158,255,0.55)");
+    coneGrad.addColorStop(0.55, "rgba(74,158,255,0.18)");
+    coneGrad.addColorStop(1,    "rgba(74,158,255,0.0)");
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, REACH, -Math.PI / 2 - HALF, -Math.PI / 2 + HALF);
+    ctx.closePath();
+    ctx.fillStyle = coneGrad;
+    ctx.fill();
+
+    // ── Cone edges ──
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    const ex1 = Math.cos(-Math.PI/2 - HALF) * REACH;
+    const ey1 = Math.sin(-Math.PI/2 - HALF) * REACH;
+    ctx.lineTo(ex1, ey1);
+    ctx.strokeStyle = "rgba(74,158,255,0.6)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    const ex2 = Math.cos(-Math.PI/2 + HALF) * REACH;
+    const ey2 = Math.sin(-Math.PI/2 + HALF) * REACH;
+    ctx.lineTo(ex2, ey2);
+    ctx.strokeStyle = "rgba(74,158,255,0.6)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // ── Accuracy ring (drawn at fixed inner radius, non-rotating) ──
+    // (handled separately as a separate graphic)
+
+    // ── Centre dot shadow ──
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(74,158,255,0.3)";
+    ctx.fill();
+
+    // ── Centre dot white ──
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.shadowColor = "rgba(74,158,255,0.9)";
+    ctx.shadowBlur  = 12;
+    ctx.fill();
+
+    // ── Blue centre ──
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#4A9EFF";
+    ctx.shadowBlur = 0;
+    ctx.fill();
+
+    ctx.restore();
+    return c.toDataURL("image/png");
+  }
+
+  // ── Accuracy circle ────────────────────────────────────────────────────────
+  function makeAccuracyGraphic(pt, metres) {
+    // Convert metres to map units (approximate: 1 map unit ≈ 1 metre at equator in WebMercator)
+    return new Graphic({
+      geometry: pt,
+      symbol: {
+        type: "simple-marker",
+        style: "circle",
+        color: "rgba(74,158,255,0.08)",
+        size: `${Math.max(20, Math.min(metres * 2, 200))}px`,
+        outline: { color: "rgba(74,158,255,0.35)", width: 1.5 }
+      }
+    });
+  }
+
+  // ── Main update ────────────────────────────────────────────────────────────
+  function updateGraphic() {
+    if (!userPoint) return;
+    locationLayer.removeAll();
+
+    // Accuracy ring
+    locationLayer.add(makeAccuracyGraphic(userPoint, accuracyM));
+
+    // Heading cone + dot (combined canvas)
+    const dataURL = buildConeDataURL(0); // always 0: rotation baked in via angle
+    locationLayer.add(new Graphic({
+      geometry: userPoint,
+      symbol: {
+        type: "picture-marker",
+        url: buildConeDataURL(heading),
+        width:  "200px",
+        height: "200px",
+        // No angle here — rotation is baked into the canvas draw
+      }
+    }));
+
+    // HUD
+    hudH.textContent   = `${Math.round(heading)}°`;
+    hudLat.textContent = userPoint.latitude.toFixed(5);
+    hudLon.textContent = userPoint.longitude.toFixed(5);
+    hudAcc.textContent = accuracyM < 1000 ? `${Math.round(accuracyM)}m` : `${(accuracyM/1000).toFixed(1)}km`;
+    hud.classList.add("visible");
+  }
+
+  // ── Geolocation ────────────────────────────────────────────────────────────
+  function startTracking() {
+    if (watchId !== null) return;
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        userPoint = new Point({
+          longitude: pos.coords.longitude,
+          latitude:  pos.coords.latitude,
+          spatialReference: { wkid: 4326 }
+        });
+        accuracyM = pos.coords.accuracy;
+
+        if (!tracking) {
+          tracking = true;
+          view.goTo({ target: userPoint, zoom: 16 }, { duration: 1200 });
+        }
+        updateGraphic();
+      },
+      (err) => console.warn("Geolocation error:", err),
+      { enableHighAccuracy: true, maximumAge: 0 }
+    );
+  }
+
+  // ── Device orientation ─────────────────────────────────────────────────────
+  function attachOrientation() {
+    // Android: absolute orientation
+    window.addEventListener("deviceorientationabsolute", (e) => {
+      if (e.alpha !== null) {
+        heading = (360 - e.alpha + 360) % 360;
+        updateGraphic();
+      }
+    }, true);
+
+    // iOS: webkitCompassHeading
+    window.addEventListener("deviceorientation", (e) => {
+      if (e.webkitCompassHeading != null) {
+        heading = e.webkitCompassHeading;
+        updateGraphic();
+      }
+    }, true);
+  }
+
+  // ── iOS permission ─────────────────────────────────────────────────────────
+  function requestIOSPermission() {
+    if (typeof DeviceOrientationEvent !== "undefined" &&
+        typeof DeviceOrientationEvent.requestPermission === "function") {
+      // Show button for iOS — must be triggered by user gesture
+      permBtn.style.display = "block";
+      permBtn.addEventListener("click", () => {
+        DeviceOrientationEvent.requestPermission().then(state => {
+          permBtn.style.display = "none";
+          if (state === "granted") attachOrientation();
+        }).catch(console.error);
+      });
+    } else {
+      // Android / desktop — no permission needed
+      attachOrientation();
+    }
+  }
+
+  // ── Locate button ──────────────────────────────────────────────────────────
+  locateBtn.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      alert("Geolocation is not supported by your browser.");
+      return;
+    }
+    locateBtn.classList.add("active");
+    requestIOSPermission();
+    startTracking();
+  });
+
+  ();
+
+}); // end require
+}); // end window load
+</script>
+</body>
+</html>
